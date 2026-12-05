@@ -1,0 +1,305 @@
+erDiagram
+    users ||--o{ accounts : "authjs_accounts"
+    users ||--o{ sessions : "authjs_sessions"
+    users ||--o{ user_roles : "assigned_roles"
+    roles ||--o{ user_roles : "granted_to"
+    roles ||--o{ role_permissions : "has_permissions"
+    permissions ||--o{ role_permissions : "belongs_to"
+
+    users ||--o{ teams : "leads_team"
+    teams ||--o{ team_members : "has_members"
+    users ||--o{ team_members : "member_of"
+
+    teams ||--o{ institutions : "assigned_team"
+    users ||--o{ institutions : "assigned_owner"
+    institutions ||--o{ institution_contacts : "has_contacts"
+    institutions ||--o{ institution_locations : "has_locations"
+    institutions ||--o{ institution_source_records : "source_snapshots"
+    import_batches ||--o{ institution_source_records : "imported_in"
+    import_batches ||--o{ import_staging_rows : "stages"
+    import_batches ||--o{ import_errors : "logs_errors"
+    users ||--o{ import_batches : "uploaded_by"
+
+    institutions ||--o{ sales_records : "sales_deals"
+    users ||--o{ sales_records : "owned_by"
+    teams ||--o{ sales_records : "team_scope"
+    sale_completion_rules ||--o{ sales_records : "evaluated_by"
+
+    institutions ||--o{ followup_activities : "followups"
+    sales_records ||--o{ followup_activities : "deal_activities"
+    institution_contacts ||--o{ followup_activities : "contacted_person"
+    users ||--o{ followup_activities : "performed_by"
+    action_plans ||--o{ followup_activities : "linked_task"
+
+    institutions ||--o{ action_plans : "tasks"
+    sales_records ||--o{ action_plans : "deal_tasks"
+    users ||--o{ action_plans : "assigned_to"
+
+    institutions ||--o{ vouchers : "billed_vouchers"
+    sales_records ||--o{ vouchers : "deal_vouchers"
+    users ||--o{ vouchers : "created_or_approved"
+    vouchers ||--o{ voucher_payments : "payments"
+    institutions ||--o{ voucher_payments : "payer_institution"
+    users ||--o{ voucher_payments : "recorded_by"
+
+    users ||--o{ notifications : "recipient"
+    institutions ||--o{ notifications : "context_institution"
+    users ||--o{ audit_logs : "actor"
+
+    users {
+        uuid id PK
+        varchar email UK
+        text name
+        varchar phone
+        locale_code preferred_locale
+        boolean is_active
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    roles {
+        uuid id PK
+        varchar slug UK
+        varchar name_en
+        varchar name_bn
+        boolean is_system
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    permissions {
+        uuid id PK
+        varchar code UK
+        varchar module
+        text description
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    user_roles {
+        uuid id PK
+        uuid user_id FK
+        uuid role_id FK
+        uuid assigned_by_user_id FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    role_permissions {
+        uuid id PK
+        uuid role_id FK
+        uuid permission_id FK
+        timestamptz created_at
+    }
+
+    institutions {
+        uuid id PK
+        varchar eiin UK
+        text name
+        text name_bn
+        institute_type institute_type
+        text raw_institute_type
+        text education_level
+        text division
+        text district
+        text thana
+        text post_office
+        text official_email
+        text management_type
+        mpo_status is_mpo
+        text co_ed_status
+        text geographical_position
+        text area_status
+        integer banbeis_survey_year
+        priority_level priority
+        uuid assigned_to_user_id FK
+        uuid assigned_team_id FK
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    institution_contacts {
+        uuid id PK
+        uuid institution_id FK
+        text full_name
+        text designation
+        varchar raw_phone
+        varchar normalized_phone
+        varchar raw_whatsapp
+        varchar normalized_whatsapp
+        text email
+        boolean is_primary
+        boolean is_active
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    institution_locations {
+        uuid id PK
+        uuid institution_id FK
+        double precision latitude
+        double precision longitude
+        text verified_map_url
+        location_source source
+        boolean is_primary
+        uuid verified_by_user_id FK
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    sales_records {
+        uuid id PK
+        uuid institution_id FK
+        uuid assigned_to_user_id FK
+        uuid assigned_team_id FK
+        sales_stage current_stage
+        sale_status sale_status
+        sale_completion_mode completion_mode
+        uuid rule_id FK
+        uuid closed_by_user_id FK
+        timestamptz last_contacted_at
+        timestamptz next_follow_up_at
+        timestamptz won_at
+        boolean is_active
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    followup_activities {
+        uuid id PK
+        uuid institution_id FK
+        uuid sales_record_id FK
+        uuid contact_id FK
+        uuid action_plan_id FK
+        uuid performed_by_user_id FK
+        sales_stage stage
+        sales_stage previous_stage
+        sales_stage next_stage
+        contact_method contact_method
+        contact_outcome outcome
+        boolean is_contact_attempted
+        boolean is_contact_completed
+        boolean stage_completed
+        text discussion_result
+        text notes
+        timestamptz next_follow_up_at
+        timestamptz activity_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    action_plans {
+        uuid id PK
+        uuid institution_id FK
+        uuid sales_record_id FK
+        uuid assigned_to_user_id FK
+        uuid assigned_by_user_id FK
+        sales_stage stage
+        task_status task_status
+        text title
+        text notes
+        timestamptz due_date
+        timestamptz completed_at
+        uuid completed_by_activity_id FK
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    vouchers {
+        uuid id PK
+        varchar voucher_number UK
+        uuid institution_id FK
+        uuid sales_record_id FK
+        uuid created_by_user_id FK
+        uuid approved_by_user_id FK
+        voucher_approval_status approval_status
+        voucher_payment_status payment_status
+        bigint gross_amount_paisa
+        bigint discount_amount_paisa
+        bigint net_amount_paisa
+        bigint paid_amount_paisa
+        text attachment_key
+        timestamptz approved_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    voucher_payments {
+        uuid id PK
+        uuid voucher_id FK
+        uuid institution_id FK
+        varchar idempotency_key UK
+        bigint amount_paisa
+        payment_method payment_method
+        text payment_reference
+        text receipt_key
+        uuid recorded_by_user_id FK
+        timestamptz paid_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    import_batches {
+        uuid id PK
+        text file_name
+        varchar file_checksum
+        text storage_key
+        text source_sheet_name
+        text source_banner
+        integer detected_header_row
+        import_batch_status status
+        integer total_rows
+        integer valid_rows
+        integer error_rows
+        integer inserted_count
+        integer updated_count
+        uuid uploaded_by_user_id FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    import_errors {
+        uuid id PK
+        uuid batch_id FK
+        integer row_number
+        varchar eiin
+        import_severity severity
+        varchar error_code
+        text message
+        jsonb raw_row_data
+        timestamptz created_at
+    }
+
+    notifications {
+        uuid id PK
+        uuid user_id FK
+        uuid institution_id FK
+        notification_type type
+        text title_en
+        text title_bn
+        text body_en
+        text body_bn
+        boolean is_read
+        timestamptz read_at
+        timestamptz deleted_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    audit_logs {
+        uuid id PK
+        uuid actor_user_id FK
+        varchar action
+        varchar entity_type
+        varchar entity_id
+        jsonb before_data
+        jsonb after_data
+        jsonb metadata
+        timestamptz created_at
+    }
