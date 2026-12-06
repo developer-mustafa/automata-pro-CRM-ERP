@@ -64,13 +64,17 @@ export function NotificationsBell({ locale }: { locale: AppLocale }) {
   }, []);
 
   async function markRead(id: string) {
+    setItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, isRead: true } : item))
+    );
+    setUnreadCount((prev) => Math.max(0, prev - 1));
     await fetch(`/api/notifications/${id}/read`, { method: "POST" });
-    await loadNotifications();
   }
 
   async function markAllRead() {
+    setItems((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    setUnreadCount(0);
     await fetch("/api/notifications/read-all", { method: "POST" });
-    await loadNotifications();
   }
 
   return (

@@ -7,10 +7,18 @@ import {
   useReactTable,
   type ColumnDef,
 } from "@tanstack/react-table";
-import { ExternalLink, MapPin, MessageCircle, Phone } from "lucide-react";
+import {
+  ExternalLink,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Plus,
+  SlidersHorizontal,
+  UserPlus,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   PriorityBadge,
   SaleStatusBadge,
@@ -18,9 +26,10 @@ import {
 } from "@/components/crm/status-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import {
   formatNumberLocale,
   getBanbeisLabel,
@@ -67,6 +76,9 @@ export interface InstitutionListRow {
 interface InstitutionsClientProps {
   locale: AppLocale;
   canCreateInstitution: boolean;
+  canUpdateInst?: boolean;
+  canAssignInst?: boolean;
+  canManageContacts?: boolean;
   canManageSales: boolean;
   data: {
     items: InstitutionListRow[];
@@ -95,6 +107,9 @@ interface InstitutionsClientProps {
 export function InstitutionsClient({
   locale,
   canCreateInstitution,
+  canUpdateInst = false,
+  canAssignInst = false,
+  canManageContacts = false,
   canManageSales,
   data,
   filters,
@@ -103,6 +118,11 @@ export function InstitutionsClient({
   const router = useRouter();
   const copy = getCrmCopy(locale);
   const isBn = locale === "bn";
+
+  const [rows, setRows] = useState<InstitutionListRow[]>(data.items);
+  useEffect(() => {
+    setRows(data.items);
+  }, [data.items]);
 
   const [search, setSearch] = useState(filters.search);
   const [instituteType, setInstituteType] = useState(filters.instituteType);
@@ -150,6 +170,194 @@ export function InstitutionsClient({
   const [newDiv, setNewDiv] = useState("Dhaka");
   const [newDist, setNewDist] = useState("");
   const [newThana, setNewThana] = useState("");
+
+  // Quick Manage Modal State
+  const [manageRow, setManageRow] = useState<InstitutionListRow | null>(null);
+  const [manageTab, setManageTab] = useState<"meta" | "contact">("meta");
+  const [quickPriority, setQuickPriority] = useState("");
+  const [quickNameBn, setQuickNameBn] = useState("");
+  const [quickNotes, setQuickNotes] = useState("");
+  const [quickAssignee, setQuickAssignee] = useState("");
+  const [contactFullName, setContactFullName] = useState("");
+  const [contactDesig, setContactDesig] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactWa, setContactWa] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactPrimary, setContactPrimary] = useState(true);
+  const [savingManage, setSavingManage] = useState(false);
+  const [manageFeedback, setManageFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  function openQuickManage(row: InstitutionListRow, defaultTab: "meta" | "contact" = "meta") {
+    setManageRow(row);
+    setManageTab(defaultTab);
+    setQuickPriority(row.priority ?? "");
+    setQuickNameBn(row.nameBn ?? "");
+    setQuickNotes("");
+    setQuickAssignee(row.assignedToUserId ?? "");
+    setContactFullName("");
+    setContactDesig("");
+    setContactPhone("");
+    setContactWa("");
+    setContactEmail("");
+    setContactPrimary(!row.primaryContact);
+    setManageFeedback(null);
+
+    // Fetch latest CRM notes silently so edit doesn't blank out existing notes
+    void fetch(`/api/institutions/${row.id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { institution?: { crmNotes?: string | null } } | null) => {
+        if (json?.institution?.crmNotes !== undefined) {
+          setQuickNotes(json.institution.crmNotes ?? "");
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  async function submitQuickMeta(e: FormEvent) {
+    e.preventDefault();
+    if (!manageRow) return;
+    setSavingManage(true);
+    setManageFeedback(null);
+    try {
+      const ops: Promise<Response>[] = [];
+      if (canUpdateInst) {
+        ops.push(
+          fetch(`/api/institutions/${manageRow.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              priority: quickPriority ? (quickPriority as PriorityLevel) : null,
+              nameBn: quickNameBn.trim() || null,
+              crmNotes: quickNotes.trim() || null,
+            }),
+          })
+        );
+      }
+      if (canAssignInst && quickAssignee !== (manageRow.assignedToUserId ?? "")) {
+        ops.push(
+          fetch(`/api/institutions/${manageRow.id}/assign`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              assignedToUserId: quickAssignee || null,
+              syncActiveDeal: true,
+            }),
+          })
+        );
+      }
+
+      const responses = await Promise.all(ops);
+      for (const r of responses) {
+        if (!r.ok) {
+          const errJson = (await r.json().catch(() => null)) as { error?: string } | null;
+          setManageFeedback({
+            type: "err",
+            text: errJson?.error ?? (isBn ? "আপডেট ব্যর্থ হয়েছে" : "Update failed"),
+          });
+          return;
+        }
+      }
+
+      const assigneeObj = assignableUsers.find((u) => u.id === quickAssignee);
+      const nextPriority = quickPriority ? (quickPriority as PriorityLevel) : null;
+      const nextNameBn = quickNameBn.trim() || null;
+
+      setRows((prev) =>
+        prev.map((item) =>
+          item.id === manageRow.id
+            ? {
+                ...item,
+                priority: canUpdateInst ? nextPriority : item.priority,
+                nameBn: canUpdateInst ? nextNameBn : item.nameBn,
+                assignedToUserId: canAssignInst ? quickAssignee || null : item.assignedToUserId,
+                assignedToName: canAssignInst
+                  ? assigneeObj?.name ?? null
+                  : item.assignedToName,
+              }
+            : item
+        )
+      );
+      setManageFeedback({
+        type: "ok",
+        text: isBn ? "প্রতিষ্ঠানের তথ্য সংরক্ষিত হয়েছে।" : "Institution updated successfully.",
+      });
+      router.refresh();
+    } finally {
+      setSavingManage(false);
+    }
+  }
+
+  async function submitQuickContact(e: FormEvent) {
+    e.preventDefault();
+    if (!manageRow) return;
+    setSavingManage(true);
+    setManageFeedback(null);
+    try {
+      const res = await fetch(`/api/institutions/${manageRow.id}/contacts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: contactFullName,
+          designation: contactDesig.trim() || null,
+          rawPhone: contactPhone.trim() || null,
+          rawWhatsapp: contactWa.trim() || null,
+          email: contactEmail.trim() || null,
+          isPrimary: contactPrimary,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: string;
+        contact?: {
+          fullName: string;
+          normalizedPhone?: string | null;
+          rawPhone?: string | null;
+          normalizedWhatsapp?: string | null;
+          rawWhatsapp?: string | null;
+          isPrimary?: boolean;
+        };
+      } | null;
+
+      if (!res.ok || !json?.contact) {
+        setManageFeedback({
+          type: "err",
+          text: json?.error ?? (isBn ? "যোগাযোগ যোগ করা যায়নি" : "Failed to add contact"),
+        });
+        return;
+      }
+
+      const added = json.contact;
+      setRows((prev) =>
+        prev.map((item) =>
+          item.id === manageRow.id && (!item.primaryContact || contactPrimary)
+            ? {
+                ...item,
+                primaryContact: {
+                  fullName: added.fullName,
+                  rawPhone: added.normalizedPhone ?? added.rawPhone ?? null,
+                  rawWhatsapp: added.normalizedWhatsapp ?? added.rawWhatsapp ?? null,
+                },
+              }
+            : item
+        )
+      );
+
+      setContactFullName("");
+      setContactDesig("");
+      setContactPhone("");
+      setContactWa("");
+      setContactEmail("");
+      setManageFeedback({
+        type: "ok",
+        text: isBn ? "যোগাযোগ যোগ করা হয়েছে।" : "Contact saved.",
+      });
+      router.refresh();
+    } finally {
+      setSavingManage(false);
+    }
+  }
 
   function navigateWithFilters(nextPage = 1, overrides?: Partial<typeof filters>) {
     const merged = {
@@ -372,6 +580,17 @@ export function InstitutionsClient({
           const item = row.original;
           return (
             <div className="flex flex-wrap justify-end gap-1.5">
+              {(canUpdateInst || canAssignInst || canManageContacts) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openQuickManage(item, "meta")}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {isBn ? "দ্রুত পরিচালনা" : "Quick Manage"}
+                </Button>
+              ) : null}
               <Button asChild size="sm" variant="outline">
                 <Link href={`/institutions/${item.id}` as Route}>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -399,13 +618,13 @@ export function InstitutionsClient({
         },
       },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, isBn, canManageSales, startingDealId]
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, isBn, canManageSales, canUpdateInst, canAssignInst, canManageContacts, startingDealId]
   );
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
-    data: data.items,
+    data: rows,
     columns,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
@@ -425,110 +644,335 @@ export function InstitutionsClient({
           </p>
         </div>
         {canCreateInstitution ? (
-          <Button type="button" onClick={() => setShowCreateModal((v) => !v)}>
+          <Button type="button" onClick={() => setShowCreateModal(true)}>
+            <Plus className="h-4 w-4" />
             {isBn ? "নতুন প্রতিষ্ঠান যোগ করুন" : "Add Institution"}
           </Button>
         ) : null}
       </div>
 
-      {showCreateModal ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {isBn ? "নতুন প্রতিষ্ঠান তৈরি করুন" : "Register Institution"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreateInstitution} className="grid gap-3 md:grid-cols-4">
-              <div className="space-y-1">
-                <Label>EIIN *</Label>
-                <Input
-                  required
-                  placeholder="108123"
-                  value={eiin}
-                  onChange={(e) => setEiin(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1 md:col-span-2">
-                <Label>{isBn ? "ইংরেজি নাম *" : "Institution Name (EN) *"}</Label>
-                <Input
-                  required
-                  value={instName}
-                  onChange={(e) => setInstName(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>{isBn ? "বাংলা নাম" : "Bangla Name"}</Label>
-                <Input
-                  value={instNameBn}
-                  onChange={(e) => setInstNameBn(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Type</Label>
-                <select
-                  value={newType}
-                  onChange={(e) => setNewType(e.target.value)}
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"
-                >
-                  <option value="MADRASHA">MADRASHA</option>
-                  <option value="SCHOOL">SCHOOL</option>
-                  <option value="COLLEGE">COLLEGE</option>
-                  <option value="SCHOOL_AND_COLLEGE">SCHOOL_AND_COLLEGE</option>
-                  <option value="OTHER">OTHER</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label>Level</Label>
-                <Input
-                  required
-                  value={eduLevel}
-                  onChange={(e) => setEduLevel(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Division</Label>
-                <Input
-                  required
-                  value={newDiv}
-                  onChange={(e) => setNewDiv(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>District</Label>
-                <Input
-                  required
-                  value={newDist}
-                  onChange={(e) => setNewDist(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Upazila/Thana</Label>
-                <Input
-                  required
-                  value={newThana}
-                  onChange={(e) => setNewThana(e.target.value)}
-                />
-              </div>
-              <div className="flex items-end gap-2 md:col-span-3">
-                <Button type="submit" disabled={creating}>
-                  {creating ? "..." : isBn ? "সংরক্ষণ করুন" : "Save Institution"}
-                </Button>
+      <Modal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title={isBn ? "নতুন প্রতিষ্ঠান তৈরি করুন" : "Register Institution"}
+        subtitle={
+          isBn
+            ? "ব্যানবেইস ডিরেক্টরির বাইরে নতুন শিক্ষা প্রতিষ্ঠান যোগ করুন"
+            : "Register an educational institution outside the BANBEIS baseline"
+        }
+        size="lg"
+      >
+        <form onSubmit={handleCreateInstitution} className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label>EIIN *</Label>
+            <Input
+              required
+              autoFocus
+              placeholder="108123"
+              value={eiin}
+              onChange={(e) => setEiin(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "প্রতিষ্ঠানের ধরন *" : "Type *"}</Label>
+            <select
+              value={newType}
+              onChange={(e) => setNewType(e.target.value)}
+              className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"
+            >
+              <option value="MADRASHA">MADRASHA</option>
+              <option value="SCHOOL">SCHOOL</option>
+              <option value="COLLEGE">COLLEGE</option>
+              <option value="SCHOOL_AND_COLLEGE">SCHOOL_AND_COLLEGE</option>
+              <option value="OTHER">OTHER</option>
+            </select>
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <Label>{isBn ? "ইংরেজি নাম *" : "Institution Name (EN) *"}</Label>
+            <Input
+              required
+              value={instName}
+              onChange={(e) => setInstName(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "বাংলা নাম" : "Bangla Name"}</Label>
+            <Input
+              value={instNameBn}
+              onChange={(e) => setInstNameBn(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "শিক্ষার স্তর *" : "Level *"}</Label>
+            <Input
+              required
+              value={eduLevel}
+              onChange={(e) => setEduLevel(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "বিভাগ *" : "Division *"}</Label>
+            <Input
+              required
+              value={newDiv}
+              onChange={(e) => setNewDiv(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "জেলা *" : "District *"}</Label>
+            <Input
+              required
+              value={newDist}
+              onChange={(e) => setNewDist(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <Label>{isBn ? "উপজেলা / থানা *" : "Upazila/Thana *"}</Label>
+            <Input
+              required
+              value={newThana}
+              onChange={(e) => setNewThana(e.target.value)}
+            />
+          </div>
+          {createErr ? (
+            <p className="sm:col-span-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {createErr}
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowCreateModal(false)}
+            >
+              {isBn ? "বাতিল" : "Cancel"}
+            </Button>
+            <Button type="submit" disabled={creating}>
+              {creating ? "..." : isBn ? "সংরক্ষণ করুন" : "Save Institution"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(manageRow)}
+        onClose={() => setManageRow(null)}
+        title={manageRow ? manageRow.name : ""}
+        subtitle={
+          manageRow
+            ? `EIIN ${manageRow.eiin} · ${manageRow.thana}, ${manageRow.district}`
+            : undefined
+        }
+        size="lg"
+      >
+        {manageRow ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+              {(canUpdateInst || canAssignInst) ? (
                 <Button
                   type="button"
-                  variant="ghost"
-                  onClick={() => setShowCreateModal(false)}
+                  size="sm"
+                  variant={manageTab === "meta" ? "default" : "outline"}
+                  onClick={() => {
+                    setManageFeedback(null);
+                    setManageTab("meta");
+                  }}
                 >
-                  {isBn ? "বাতিল" : "Cancel"}
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {isBn ? "অগ্রাধিকার ও দায়িত্ব" : "Priority & Assign"}
                 </Button>
-              </div>
-              {createErr ? (
-                <p className="md:col-span-4 text-xs text-rose-700">{createErr}</p>
               ) : null}
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+              {canManageContacts ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={manageTab === "contact" ? "default" : "outline"}
+                  onClick={() => {
+                    setManageFeedback(null);
+                    setManageTab("contact");
+                  }}
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {isBn ? "যোগাযোগ যোগ" : "Add Contact"}
+                </Button>
+              ) : null}
+              <div className="ml-auto flex gap-2">
+                <Button asChild size="sm" variant="outline">
+                  <Link href={`/institutions/${manageRow.id}` as Route}>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {copy.viewDetails}
+                  </Link>
+                </Button>
+                {manageRow.activeDealId ? (
+                  <Button asChild size="sm">
+                    <Link href={`/sales/${manageRow.activeDealId}` as Route}>
+                      {isBn ? "ডিল খুলুন" : "Open Deal"}
+                    </Link>
+                  </Button>
+                ) : canManageSales ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={startingDealId === manageRow.id}
+                    onClick={() => void handleStartDeal(manageRow.id)}
+                  >
+                    {startingDealId === manageRow.id ? "..." : copy.startDeal}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {manageFeedback ? (
+              <p
+                role="alert"
+                className={`rounded-md border px-3 py-2 text-xs ${
+                  manageFeedback.type === "ok"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-rose-200 bg-rose-50 text-rose-800"
+                }`}
+              >
+                {manageFeedback.text}
+              </p>
+            ) : null}
+
+            {manageTab === "meta" && (canUpdateInst || canAssignInst) ? (
+              <form onSubmit={submitQuickMeta} className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {canUpdateInst ? (
+                    <div className="space-y-1">
+                      <Label>{isBn ? "অগ্রাধিকার" : "Priority"}</Label>
+                      <select
+                        value={quickPriority}
+                        onChange={(e) => setQuickPriority(e.target.value)}
+                        className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"
+                      >
+                        <option value="">{isBn ? "নির্ধারিত নয়" : "Unset"}</option>
+                        <option value="VERY_IMPORTANT">
+                          {isBn ? PRIORITY_CONFIG.VERY_IMPORTANT.labelBn : PRIORITY_CONFIG.VERY_IMPORTANT.labelEn}
+                        </option>
+                        <option value="MEDIUM">
+                          {isBn ? PRIORITY_CONFIG.MEDIUM.labelBn : PRIORITY_CONFIG.MEDIUM.labelEn}
+                        </option>
+                        <option value="LOW">
+                          {isBn ? PRIORITY_CONFIG.LOW.labelBn : PRIORITY_CONFIG.LOW.labelEn}
+                        </option>
+                      </select>
+                    </div>
+                  ) : null}
+                  {canAssignInst ? (
+                    <div className="space-y-1">
+                      <Label>{isBn ? "বিক্রয় প্রতিনিধি" : "Assigned Salesperson"}</Label>
+                      <select
+                        value={quickAssignee}
+                        onChange={(e) => setQuickAssignee(e.target.value)}
+                        className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"
+                      >
+                        <option value="">{isBn ? "অনির্ধারিত" : "Unassigned"}</option>
+                        {assignableUsers.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+                </div>
+                {canUpdateInst ? (
+                  <>
+                    <div className="space-y-1">
+                      <Label>{isBn ? "বাংলা নাম" : "Bangla Name"}</Label>
+                      <Input
+                        value={quickNameBn}
+                        onChange={(e) => setQuickNameBn(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{isBn ? "সিআরএম নোট" : "CRM Notes"}</Label>
+                      <textarea
+                        rows={3}
+                        value={quickNotes}
+                        onChange={(e) => setQuickNotes(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 p-2 text-sm"
+                      />
+                    </div>
+                  </>
+                ) : null}
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setManageRow(null)}>
+                    {isBn ? "বন্ধ করুন" : "Close"}
+                  </Button>
+                  <Button type="submit" disabled={savingManage}>
+                    {savingManage ? "..." : isBn ? "সংরক্ষণ করুন" : "Save Changes"}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+
+            {manageTab === "contact" && canManageContacts ? (
+              <form onSubmit={submitQuickContact} className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label>{isBn ? "নাম *" : "Full Name *"}</Label>
+                    <Input
+                      required
+                      value={contactFullName}
+                      onChange={(e) => setContactFullName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>{isBn ? "পদবি" : "Designation"}</Label>
+                    <Input
+                      placeholder={isBn ? "অধ্যক্ষ / প্রধান শিক্ষক" : "Principal / Super"}
+                      value={contactDesig}
+                      onChange={(e) => setContactDesig(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>{isBn ? "ফোন নম্বর" : "Phone"}</Label>
+                    <Input
+                      placeholder="017XXXXXXXX"
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>WhatsApp</Label>
+                    <Input
+                      placeholder="017XXXXXXXX"
+                      value={contactWa}
+                      onChange={(e) => setContactWa(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label>{isBn ? "ইমেইল" : "Email"}</Label>
+                    <Input
+                      type="email"
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={contactPrimary}
+                    onChange={(e) => setContactPrimary(e.target.checked)}
+                  />
+                  {isBn ? "প্রধান যোগাযোগ হিসেবে নির্ধারণ করুন" : "Set as primary contact"}
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setManageRow(null)}>
+                    {isBn ? "বন্ধ করুন" : "Close"}
+                  </Button>
+                  <Button type="submit" disabled={savingManage}>
+                    {savingManage ? "..." : isBn ? "যোগাযোগ যোগ করুন" : "Save Contact"}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
       <Card>
         <CardContent className="space-y-4 pt-6">
@@ -684,12 +1128,12 @@ export function InstitutionsClient({
 
           {/* Mobile Card List */}
           <div className="space-y-3 md:hidden">
-            {data.items.length === 0 ? (
+            {rows.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-500">
                 {copy.noRecords}
               </p>
             ) : (
-              data.items.map((item) => {
+              rows.map((item) => {
                 const phone = item.primaryContact?.rawPhone;
                 const wa = item.primaryContact?.rawWhatsapp ?? phone;
                 const waDigits = wa ? wa.replace(/[^0-9]/g, "") : "";
@@ -736,6 +1180,17 @@ export function InstitutionsClient({
                     ) : null}
 
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                      {(canUpdateInst || canAssignInst || canManageContacts) ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openQuickManage(item, "meta")}
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          {isBn ? "পরিচালনা" : "Manage"}
+                        </Button>
+                      ) : null}
                       <Button asChild size="sm" variant="outline" className="flex-1">
                         <Link href={`/institutions/${item.id}` as Route}>
                           <ExternalLink className="h-3.5 w-3.5" />

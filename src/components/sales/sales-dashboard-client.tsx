@@ -9,12 +9,12 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import {
   formatBdtFromPaisa,
   formatNumberLocale,
@@ -283,78 +283,79 @@ export function SalesDashboardClient({
         </p>
       ) : null}
 
-      {showStartModal ? (
-        <Card className="border-slate-300">
-          <CardHeader>
-            <CardTitle>{copy.startDeal}</CardTitle>
-            <CardDescription>
-              {isBn
-                ? "EIIN বা প্রতিষ্ঠানের নাম দিয়ে খুঁজে Stage 1 (Proposal Visit) শুরু করুন।"
-                : "Search imported institutions by EIIN or name to initialize Stage 1 (Proposal Visit)."}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <form onSubmit={handleSearchInst} className="flex flex-wrap gap-2">
-              <div className="flex-1 min-w-60">
-                <Label htmlFor="quick-eiin" className="sr-only">
-                  EIIN or Name
-                </Label>
-                <Input
-                  id="quick-eiin"
-                  placeholder={copy.filtersSearchPlaceholder}
-                  value={eiinSearch}
-                  onChange={(e) => setEiinSearch(e.target.value)}
-                />
-              </div>
-              <Button type="submit" disabled={searchingInst}>
-                {searchingInst ? "..." : isBn ? "খুঁজুন" : "Search"}
-              </Button>
-            </form>
+      <Modal
+        open={showStartModal}
+        onClose={() => setShowStartModal(false)}
+        title={copy.startDeal}
+        subtitle={
+          isBn
+            ? "EIIN বা প্রতিষ্ঠানের নাম দিয়ে খুঁজে Stage 1 (Proposal Visit) শুরু করুন।"
+            : "Search imported institutions by EIIN or name to initialize Stage 1 (Proposal Visit)."
+        }
+        size="lg"
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleSearchInst} className="flex flex-wrap gap-2">
+            <div className="min-w-60 flex-1">
+              <Label htmlFor="quick-eiin" className="sr-only">
+                EIIN or Name
+              </Label>
+              <Input
+                id="quick-eiin"
+                autoFocus
+                placeholder={copy.filtersSearchPlaceholder}
+                value={eiinSearch}
+                onChange={(e) => setEiinSearch(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={searchingInst}>
+              {searchingInst ? "..." : isBn ? "খুঁজুন" : "Search"}
+            </Button>
+          </form>
 
-            {searchResults.length > 0 ? (
-              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                {searchResults.map((inst) => (
-                  <div
-                    key={inst.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-mono font-semibold text-slate-800">
-                        {inst.eiin}
-                      </span>{" "}
-                      {inst.instituteType ? (
-                        <Badge variant="secondary" className="mx-1 text-[10px]">
-                          {getInstituteTypeLabel(inst.instituteType, locale)}
-                        </Badge>
-                      ) : null}
-                      — <span className="font-medium">{inst.name}</span>{" "}
-                      <span className="text-slate-500">
-                        ({inst.thana}, {inst.district})
-                      </span>
-                    </div>
-                    {inst.activeDealId ? (
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={`/sales/${inst.activeDealId}` as Route}>
-                          {isBn ? "বিদ্যমান ডিল খুলুন" : "Open Active Deal"}
-                        </Link>
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={creatingDealId === inst.id}
-                        onClick={() => void startDealFor(inst.id)}
-                      >
-                        {creatingDealId === inst.id ? "..." : copy.startDeal}
-                      </Button>
-                    )}
+          {searchResults.length > 0 ? (
+            <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {searchResults.map((inst) => (
+                <div
+                  key={inst.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                >
+                  <div>
+                    <span className="font-mono font-semibold text-slate-800">
+                      {inst.eiin}
+                    </span>{" "}
+                    {inst.instituteType ? (
+                      <Badge variant="secondary" className="mx-1 text-[10px]">
+                        {getInstituteTypeLabel(inst.instituteType, locale)}
+                      </Badge>
+                    ) : null}
+                    — <span className="font-medium">{inst.name}</span>{" "}
+                    <span className="text-slate-500">
+                      ({inst.thana}, {inst.district})
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
+                  {inst.activeDealId ? (
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/sales/${inst.activeDealId}` as Route}>
+                        {isBn ? "বিদ্যমান ডিল খুলুন" : "Open Active Deal"}
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={creatingDealId === inst.id}
+                      onClick={() => void startDealFor(inst.id)}
+                    >
+                      {creatingDealId === inst.id ? "..." : copy.startDeal}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {kpiCards.map((card) => (

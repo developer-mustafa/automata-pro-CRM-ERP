@@ -5,10 +5,12 @@ import { AppShellHeader } from "@/components/app-shell-header";
 import { AccessDeniedCard } from "@/components/auth/access-denied-card";
 import { KanbanPipelineClient } from "@/components/sales/kanban-pipeline-client";
 import { getDb } from "@/db";
-import { institutions, users } from "@/db/schema";
+import { users } from "@/db/schema";
 import { getCurrentUser, hasPermission } from "@/lib/auth/guards";
 import { resolveServerLocale } from "@/lib/i18n/locale-server";
+import { getInstitutionGeoOptions } from "@/modules/institutions/institution-service";
 import { listSalesPipeline } from "@/modules/sales/sales-service";
+import { canReassignSalesDeals } from "@/modules/sales/scope";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +40,7 @@ export default async function SalesPipelinePage({
   const pick = (k: string) => (typeof sp[k] === "string" ? sp[k] : "");
 
   const db = getDb();
-  const [pipelineData, assignableUsers, distinctDivisions] = await Promise.all([
+  const [pipelineData, assignableUsers, geoOptions] = await Promise.all([
     listSalesPipeline(user, {
       search: pick("search") || undefined,
       instituteType: pick("instituteType") || undefined,
@@ -60,11 +62,7 @@ export default async function SalesPipelinePage({
       .from(users)
       .where(and(eq(users.isActive, true), isNull(users.deletedAt)))
       .orderBy(asc(users.name)),
-    db
-      .selectDistinct({ division: institutions.division })
-      .from(institutions)
-      .where(isNull(institutions.deletedAt))
-      .orderBy(asc(institutions.division)),
+    getInstitutionGeoOptions(user, {}),
   ]);
 
   return (
@@ -74,6 +72,10 @@ export default async function SalesPipelinePage({
         <KanbanPipelineClient
           locale={locale}
           canManageSales={hasPermission(user, "sales.manage")}
+          canCreateFollowup={hasPermission(user, "followups.create")}
+          canManageActionPlans={hasPermission(user, "action_plans.manage")}
+          canReassign={canReassignSalesDeals(user)}
+          canCreateVoucher={hasPermission(user, "vouchers.create")}
           items={pipelineData.items.map((item) => ({
             ...item,
             lastContactedAt: item.lastContactedAt
@@ -107,7 +109,7 @@ export default async function SalesPipelinePage({
             followUpDate: pick("followUpDate"),
           }}
           assignableUsers={assignableUsers}
-          divisions={distinctDivisions.map((d) => d.division)}
+          divisions={geoOptions.divisions}
         />
       </main>
     </div>

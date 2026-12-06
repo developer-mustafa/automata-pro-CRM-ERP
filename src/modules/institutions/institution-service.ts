@@ -26,6 +26,90 @@ import { assertPermission, type AuthenticatedUser } from "@/lib/auth/guards";
 import { deriveTaskStatus, getDhakaTodayStart } from "@/lib/constants";
 import { buildInstitutionMapLink } from "./location-service";
 
+const GEO_CACHE_TTL_MS = 5 * 60_000;
+const STATS_CACHE_TTL_MS = 60_000;
+const geoOptionsCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    value: { divisions: string[]; districts: string[]; thanas: string[] };
+  }
+>();
+let directoryStatsCache: {
+  expiresAt: number;
+  value: InstitutionDirectoryStats;
+} | null = null;
+
+function isReadCacheEnabled(): boolean {
+  return process.env.NODE_ENV !== "test" && !process.env.VITEST;
+}
+
+export function invalidateInstitutionCaches(): void {
+  geoOptionsCache.clear();
+  directoryStatsCache = null;
+}
+
+async function getCachedGeoOptions(params: {
+  division?: string;
+  district?: string;
+}) {
+  const cacheKey = `${(params.division ?? "").toLowerCase()}::${(params.district ?? "").toLowerCase()}`;
+  if (isReadCacheEnabled()) {
+    const cached = geoOptionsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
+  const db = getDb();
+  const [divisions, districts, thanas] = await Promise.all([
+    db
+      .selectDistinct({ division: institutions.division })
+      .from(institutions)
+      .where(isNull(institutions.deletedAt))
+      .orderBy(asc(institutions.division)),
+    db
+      .selectDistinct({ district: institutions.district })
+      .from(institutions)
+      .where(
+        and(
+          isNull(institutions.deletedAt),
+          params.division ? ilike(institutions.division, params.division) : undefined
+        )
+      )
+      .orderBy(asc(institutions.district)),
+    db
+      .selectDistinct({ thana: institutions.thana })
+      .from(institutions)
+      .where(
+        and(
+          isNull(institutions.deletedAt),
+          params.division ? ilike(institutions.division, params.division) : undefined,
+          params.district ? ilike(institutions.district, params.district) : undefined
+        )
+      )
+      .orderBy(asc(institutions.thana)),
+  ]);
+
+  const value = {
+    divisions: divisions.map((d) => d.division),
+    districts: districts.map((d) => d.district),
+    thanas: thanas.map((t) => t.thana),
+  };
+
+  if (isReadCacheEnabled()) {
+    if (geoOptionsCache.size > 120) {
+      geoOptionsCache.clear();
+    }
+    geoOptionsCache.set(cacheKey, {
+      expiresAt: Date.now() + GEO_CACHE_TTL_MS,
+      value,
+    });
+  }
+
+  return value;
+}
+
 export const institutionFiltersSchema = z.object({
   search: z.string().trim().optional(),
   instituteType: z
@@ -98,6 +182,10 @@ export async function listInstitutions(
 
   const filters = parsed.data;
   const db = getDb();
+  const geoOptions = await getCachedGeoOptions({
+    division: filters.division,
+    district: filters.district,
+  });
 
   const conditions: SQL[] = [isNull(institutions.deletedAt)];
 
@@ -115,13 +203,34 @@ export async function listInstitutions(
     conditions.push(eq(institutions.instituteType, filters.instituteType));
   }
   if (filters.division) {
-    conditions.push(ilike(institutions.division, filters.division));
+    const exactDiv = geoOptions.divisions.find(
+      (d) => d.toLowerCase() === filters.division!.toLowerCase()
+    );
+    conditions.push(
+      exactDiv
+        ? eq(institutions.division, exactDiv)
+        : ilike(institutions.division, filters.division)
+    );
   }
   if (filters.district) {
-    conditions.push(ilike(institutions.district, filters.district));
+    const exactDist = geoOptions.districts.find(
+      (d) => d.toLowerCase() === filters.district!.toLowerCase()
+    );
+    conditions.push(
+      exactDist
+        ? eq(institutions.district, exactDist)
+        : ilike(institutions.district, filters.district)
+    );
   }
   if (filters.thana) {
-    conditions.push(ilike(institutions.thana, `%${filters.thana}%`));
+    const exactThana = geoOptions.thanas.find(
+      (t) => t.toLowerCase() === filters.thana!.toLowerCase()
+    );
+    conditions.push(
+      exactThana
+        ? eq(institutions.thana, exactThana)
+        : ilike(institutions.thana, `%${filters.thana}%`)
+    );
   }
   if (filters.isMpo) {
     conditions.push(eq(institutions.isMpo, filters.isMpo));
@@ -162,82 +271,53 @@ export async function listInstitutions(
   const whereClause = and(...conditions);
   const offset = (filters.page - 1) * filters.pageSize;
 
-  const [countRows, rows, distinctDivisions, distinctDistricts, distinctThanas] =
-    await Promise.all([
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(institutions)
-        .where(whereClause),
-      db
-        .select({
-          id: institutions.id,
-          eiin: institutions.eiin,
-          name: institutions.name,
-          nameBn: institutions.nameBn,
-          instituteType: institutions.instituteType,
-          educationLevel: institutions.educationLevel,
-          division: institutions.division,
-          district: institutions.district,
-          thana: institutions.thana,
-          officialEmail: institutions.officialEmail,
-          managementType: institutions.managementType,
-          isMpo: institutions.isMpo,
-          areaStatus: institutions.areaStatus,
-          priority: institutions.priority,
-          assignedToUserId: institutions.assignedToUserId,
-          assignedToName: users.name,
-          assignedTeamId: institutions.assignedTeamId,
-          assignedTeamName: teams.name,
-          activeDealId: salesRecords.id,
-          currentStage: salesRecords.currentStage,
-          saleStatus: salesRecords.saleStatus,
-          lastContactedAt: salesRecords.lastContactedAt,
-          nextFollowUpAt: salesRecords.nextFollowUpAt,
-        })
-        .from(institutions)
-        .leftJoin(users, eq(users.id, institutions.assignedToUserId))
-        .leftJoin(teams, eq(teams.id, institutions.assignedTeamId))
-        .leftJoin(
-          salesRecords,
-          and(
-            eq(salesRecords.institutionId, institutions.id),
-            eq(salesRecords.isActive, true),
-            isNull(salesRecords.deletedAt)
-          )
+  const [countRows, rows] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(institutions)
+      .where(whereClause),
+    db
+      .select({
+        id: institutions.id,
+        eiin: institutions.eiin,
+        name: institutions.name,
+        nameBn: institutions.nameBn,
+        instituteType: institutions.instituteType,
+        educationLevel: institutions.educationLevel,
+        division: institutions.division,
+        district: institutions.district,
+        thana: institutions.thana,
+        officialEmail: institutions.officialEmail,
+        managementType: institutions.managementType,
+        isMpo: institutions.isMpo,
+        areaStatus: institutions.areaStatus,
+        priority: institutions.priority,
+        assignedToUserId: institutions.assignedToUserId,
+        assignedToName: users.name,
+        assignedTeamId: institutions.assignedTeamId,
+        assignedTeamName: teams.name,
+        activeDealId: salesRecords.id,
+        currentStage: salesRecords.currentStage,
+        saleStatus: salesRecords.saleStatus,
+        lastContactedAt: salesRecords.lastContactedAt,
+        nextFollowUpAt: salesRecords.nextFollowUpAt,
+      })
+      .from(institutions)
+      .leftJoin(users, eq(users.id, institutions.assignedToUserId))
+      .leftJoin(teams, eq(teams.id, institutions.assignedTeamId))
+      .leftJoin(
+        salesRecords,
+        and(
+          eq(salesRecords.institutionId, institutions.id),
+          eq(salesRecords.isActive, true),
+          isNull(salesRecords.deletedAt)
         )
-        .where(whereClause)
-        .orderBy(asc(institutions.name), asc(institutions.eiin))
-        .limit(filters.pageSize)
-        .offset(offset),
-      db
-        .selectDistinct({ division: institutions.division })
-        .from(institutions)
-        .where(isNull(institutions.deletedAt))
-        .orderBy(asc(institutions.division)),
-      db
-        .selectDistinct({ district: institutions.district })
-        .from(institutions)
-        .where(
-          filters.division
-            ? and(
-                isNull(institutions.deletedAt),
-                ilike(institutions.division, filters.division)
-              )
-            : isNull(institutions.deletedAt)
-        )
-        .orderBy(asc(institutions.district)),
-      db
-        .selectDistinct({ thana: institutions.thana })
-        .from(institutions)
-        .where(
-          and(
-            isNull(institutions.deletedAt),
-            filters.division ? ilike(institutions.division, filters.division) : undefined,
-            filters.district ? ilike(institutions.district, filters.district) : undefined
-          )
-        )
-        .orderBy(asc(institutions.thana)),
-    ]);
+      )
+      .where(whereClause)
+      .orderBy(asc(institutions.name), asc(institutions.eiin))
+      .limit(filters.pageSize)
+      .offset(offset),
+  ]);
 
   const totalCount = countRows[0]?.count ?? 0;
   const instIds = rows.map((r) => r.id);
@@ -323,9 +403,9 @@ export async function listInstitutions(
     page: filters.page,
     pageSize: filters.pageSize,
     totalPages: Math.max(1, Math.ceil(totalCount / filters.pageSize)),
-    divisions: distinctDivisions.map((d) => d.division),
-    districts: distinctDistricts.map((d) => d.district),
-    thanas: distinctThanas.map((t) => t.thana),
+    divisions: geoOptions.divisions,
+    districts: geoOptions.districts,
+    thanas: geoOptions.thanas,
   };
 }
 
@@ -334,42 +414,7 @@ export async function getInstitutionGeoOptions(
   params: { division?: string; district?: string }
 ) {
   assertPermission(actor, "institutions.view");
-  const db = getDb();
-
-  const [divisions, districts, thanas] = await Promise.all([
-    db
-      .selectDistinct({ division: institutions.division })
-      .from(institutions)
-      .where(isNull(institutions.deletedAt))
-      .orderBy(asc(institutions.division)),
-    db
-      .selectDistinct({ district: institutions.district })
-      .from(institutions)
-      .where(
-        and(
-          isNull(institutions.deletedAt),
-          params.division ? ilike(institutions.division, params.division) : undefined
-        )
-      )
-      .orderBy(asc(institutions.district)),
-    db
-      .selectDistinct({ thana: institutions.thana })
-      .from(institutions)
-      .where(
-        and(
-          isNull(institutions.deletedAt),
-          params.division ? ilike(institutions.division, params.division) : undefined,
-          params.district ? ilike(institutions.district, params.district) : undefined
-        )
-      )
-      .orderBy(asc(institutions.thana)),
-  ]);
-
-  return {
-    divisions: divisions.map((d) => d.division),
-    districts: districts.map((d) => d.district),
-    thanas: thanas.map((t) => t.thana),
-  };
+  return getCachedGeoOptions(params);
 }
 
 export interface InstitutionDirectoryStats {
@@ -390,6 +435,14 @@ export interface InstitutionDirectoryStats {
 }
 
 export async function getInstitutionDirectoryStats(): Promise<InstitutionDirectoryStats> {
+  if (
+    isReadCacheEnabled() &&
+    directoryStatsCache &&
+    directoryStatsCache.expiresAt > Date.now()
+  ) {
+    return directoryStatsCache.value;
+  }
+
   const db = getDb();
 
   const [
@@ -471,7 +524,7 @@ export async function getInstitutionDirectoryStats(): Promise<InstitutionDirecto
   const totals = totalsRows[0];
   const crm = crmRows.rows[0];
 
-  return {
+  const result: InstitutionDirectoryStats = {
     totalInstitutions: totals?.totalInstitutions ?? 0,
     totalDistricts: totals?.totalDistricts ?? 0,
     totalThanas: totals?.totalThanas ?? 0,
@@ -487,6 +540,15 @@ export async function getInstitutionDirectoryStats(): Promise<InstitutionDirecto
       totalVouchers: crm?.total_vouchers ?? 0,
     },
   };
+
+  if (isReadCacheEnabled()) {
+    directoryStatsCache = {
+      expiresAt: Date.now() + STATS_CACHE_TTL_MS,
+      value: result,
+    };
+  }
+
+  return result;
 }
 
 export async function getInstitutionDetail(
@@ -687,8 +749,8 @@ export async function createManualInstitution(
     throw new ConflictError(`Institution with EIIN ${data.eiin} already exists`);
   }
 
-  return db.transaction(async (tx) => {
-    const [created] = await tx
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
       .insert(institutions)
       .values({
         eiin: data.eiin,
@@ -709,7 +771,7 @@ export async function createManualInstitution(
       })
       .returning();
 
-    if (!created) {
+    if (!row) {
       throw new Error("Failed to create institution");
     }
 
@@ -718,14 +780,17 @@ export async function createManualInstitution(
         actorUserId: actor.id,
         action: "INSTITUTION_CREATED_MANUAL",
         entityType: "institution",
-        entityId: created.id,
-        afterData: { eiin: created.eiin, name: created.name },
+        entityId: row.id,
+        afterData: { eiin: row.eiin, name: row.name },
       },
       tx
     );
 
-    return created;
+    return row;
   });
+
+  invalidateInstitutionCaches();
+  return created;
 }
 
 export async function updateInstitutionCrmMeta(

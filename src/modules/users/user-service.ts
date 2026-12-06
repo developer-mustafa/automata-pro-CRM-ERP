@@ -25,6 +25,7 @@ import {
   assertCanAssignRoles,
   assertCanModifyTargetUser,
   assertPermission,
+  invalidateUserAuthCache,
   type AuthenticatedUser,
 } from "@/lib/auth/guards";
 import { hashPassword, strongPasswordSchema } from "@/lib/auth/password";
@@ -652,6 +653,7 @@ export async function setUserActiveStatus(
       tx
     );
 
+    invalidateUserAuthCache(target.id);
     return updated;
   });
 }
@@ -721,6 +723,7 @@ export async function assignUserRoles(
       tx
     );
 
+    invalidateUserAuthCache(target.id);
     return newRoleRows.map((r) => ({
       id: r.id,
       slug: r.slug,
@@ -775,6 +778,7 @@ export async function adminResetUserPassword(
     );
   });
 
+  invalidateUserAuthCache(target.id);
   return { ok: true };
 }
 

@@ -66,6 +66,9 @@ export default async function InstitutionsPage({
         <InstitutionsClient
           locale={locale}
           canCreateInstitution={hasPermission(user, "institutions.create")}
+          canUpdateInst={hasPermission(user, "institutions.update")}
+          canAssignInst={hasPermission(user, "institutions.assign")}
+          canManageContacts={hasPermission(user, "contacts.manage")}
           canManageSales={hasPermission(user, "sales.manage")}
           data={data}
           filters={{

@@ -27,6 +27,18 @@ export const metadata: Metadata = {
     "বাংলাদেশের ৩৩,৮৫৩+ স্কুল, কলেজ ও মাদ্রাসার ব্যানবেইস ডাটাবেস ভিত্তিক শিক্ষা ইআরপি বিক্রয় ও ফলো-আপ ব্যবস্থাপনা সিআরএম।",
 };
 
+const themeInitScript = `
+(function() {
+  try {
+    var mode = localStorage.getItem('crm-theme') || 'system';
+    var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  } catch (e) {}
+})();
+`;
+
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -41,6 +53,9 @@ export default async function RootLayout({
       className={`${hindSiliguri.variable} ${plusJakarta.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-screen antialiased pb-16 lg:pb-0" suppressHydrationWarning>
         <RealtimeRoot realtimeUrl={realtimeUrl}>{children}</RealtimeRoot>
       </body>

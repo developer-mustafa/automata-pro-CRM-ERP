@@ -709,6 +709,8 @@ export async function listVouchers(
         discountAmountPaisa: vouchers.discountAmountPaisa,
         netAmountPaisa: vouchers.netAmountPaisa,
         paidAmountPaisa: vouchers.paidAmountPaisa,
+        attachmentKey: vouchers.attachmentKey,
+        notes: vouchers.notes,
         createdByName: users.name,
         createdAt: vouchers.createdAt,
       })

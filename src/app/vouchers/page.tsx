@@ -48,6 +48,9 @@ export default async function VouchersPage({
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <VouchersClient
           locale={locale}
+          canCreateVoucher={hasPermission(user, "vouchers.create")}
+          canApprove={hasPermission(user, "vouchers.approve")}
+          canRecordPayment={hasPermission(user, "payments.record")}
           items={data.items.map((v) => ({
             ...v,
             createdAt: v.createdAt.toISOString(),

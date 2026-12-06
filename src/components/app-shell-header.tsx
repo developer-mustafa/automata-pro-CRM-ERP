@@ -22,6 +22,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { useState, type ComponentType } from "react";
 import { NotificationsBell } from "@/components/crm/notifications-bell";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AuthenticatedUser } from "@/lib/auth/guards";
@@ -170,7 +171,7 @@ export function AppShellHeader({ user, locale }: AppShellHeaderProps) {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-slate-200/90 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
         {/* Top Brand + User Controls Row */}
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-2.5 sm:px-6">
           <Link href="/" className="flex min-w-0 shrink-0 items-center gap-2.5">
@@ -188,6 +189,7 @@ export function AppShellHeader({ user, locale }: AppShellHeaderProps) {
           </Link>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+            <ThemeToggle locale={locale} />
             {user ? <NotificationsBell locale={locale} /> : null}
 
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 text-xs">
@@ -271,7 +273,7 @@ export function AppShellHeader({ user, locale }: AppShellHeaderProps) {
 
         {/* Desktop Clean Navigation Strip (No Horizontal Scrollbar, No Clipping) */}
         {user ? (
-          <div className="hidden border-t border-slate-100 bg-slate-50/70 lg:block">
+          <div className="hidden border-t border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/70 lg:block">
             <nav
               aria-label="Primary Navigation"
               className="mx-auto flex max-w-7xl flex-wrap items-center gap-1 px-6 py-1.5"
@@ -300,7 +302,7 @@ export function AppShellHeader({ user, locale }: AppShellHeaderProps) {
 
         {/* Mobile Drawer Menu */}
         {user && mobileMenuOpen ? (
-          <div className="border-t border-slate-200 bg-white px-4 py-3 shadow-lg lg:hidden">
+          <div className="border-t border-slate-200 bg-white px-4 py-3 shadow-lg dark:border-slate-800 dark:bg-slate-900 lg:hidden">
             <div className="mb-3 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-slate-900">
@@ -348,7 +350,7 @@ export function AppShellHeader({ user, locale }: AppShellHeaderProps) {
       {user && mobileBarLinks.length > 0 ? (
         <nav
           aria-label="Mobile Quick Navigation"
-          className="fixed inset-x-0 bottom-0 z-40 grid border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 grid border-t border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
           style={{
             gridTemplateColumns: `repeat(${mobileBarLinks.length}, minmax(0, 1fr))`,
           }}

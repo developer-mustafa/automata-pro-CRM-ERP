@@ -1,4 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { cache } from "react";
 import { auth } from "@/auth";
 import { getDb } from "@/db";
 import { permissions, rolePermissions, roles, userRoles, users } from "@/db/schema";
@@ -8,6 +9,32 @@ import {
   type PermissionCode,
   type RoleSlug,
 } from "./permissions";
+
+const AUTH_CACHE_TTL_MS = 8_000;
+const AUTH_CACHE_MAX_ENTRIES = 250;
+const authCache = new Map<
+  string,
+  { expiresAt: number; user: AuthenticatedUser }
+>();
+
+function isAuthCacheEnabled(): boolean {
+  return process.env.NODE_ENV !== "test" && !process.env.VITEST;
+}
+
+/**
+ * Clears cached RBAC state after role, status, password, or profile updates.
+ */
+export function invalidateUserAuthCache(userId?: string): void {
+  if (!userId) {
+    authCache.clear();
+    return;
+  }
+  for (const key of authCache.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      authCache.delete(key);
+    }
+  }
+}
 
 export interface AuthenticatedRole {
   id: string;
@@ -56,6 +83,14 @@ export async function loadActiveAuthenticatedUser(
   userId: string,
   expectedSessionVersion?: number
 ): Promise<AuthenticatedUser | null> {
+  const cacheKey = `${userId}:${expectedSessionVersion ?? "any"}`;
+  if (isAuthCacheEnabled()) {
+    const cached = authCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.user;
+    }
+  }
+
   const db = getDb();
 
   const [userRow] = await db
@@ -102,7 +137,7 @@ export async function loadActiveAuthenticatedUser(
 
   const roleSlugs = roleRows.map((r) => r.slug);
 
-  return {
+  const authUser: AuthenticatedUser = {
     id: userRow.id,
     name: userRow.name,
     email: userRow.email,
@@ -116,21 +151,36 @@ export async function loadActiveAuthenticatedUser(
     permissions: permList,
     maxRoleRank: getMaxRoleRank(roleSlugs),
   };
+
+  if (isAuthCacheEnabled()) {
+    if (authCache.size >= AUTH_CACHE_MAX_ENTRIES) {
+      authCache.clear();
+    }
+    authCache.set(cacheKey, {
+      expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+      user: authUser,
+    });
+  }
+
+  return authUser;
 }
 
 /**
  * Returns the currently signed-in active user verified against PostgreSQL,
  * or null when unauthenticated, deactivated, or session-invalidated.
+ * Wrapped in React `cache()` to deduplicate layout + page lookups in a single request.
  */
-export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) {
-    return null;
-  }
+export const getCurrentUser = cache(
+  async (): Promise<AuthenticatedUser | null> => {
+    const session = await auth();
+    const userId = session?.user?.id;
+    if (!userId) {
+      return null;
+    }
 
-  return loadActiveAuthenticatedUser(userId, session.user.sessionVersion);
-}
+    return loadActiveAuthenticatedUser(userId, session.user.sessionVersion);
+  }
+);
 
 /**
  * Default-deny permission check on an authenticated user object.

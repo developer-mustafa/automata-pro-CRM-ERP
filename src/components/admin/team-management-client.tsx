@@ -1,20 +1,16 @@
 "use client";
 
 import type { Route } from "next";
+import { KeyRound, Plus, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { ROLE_HIERARCHY_RANK } from "@/lib/auth/permissions";
 import { getAuthCopy, type AppLocale } from "@/lib/i18n/dictionary";
 
@@ -102,6 +98,88 @@ export function TeamManagementClient({
     type: "ok" | "err";
     text: string;
   } | null>(null);
+
+  // Quick Manage Member Modal
+  const [manageMember, setManageMember] = useState<TeamMemberRow | null>(null);
+  const [memberActive, setMemberActive] = useState(true);
+  const [memberRoleSlugs, setMemberRoleSlugs] = useState<string[]>([]);
+  const [resetPassValue, setResetPassValue] = useState("");
+  const [savingMember, setSavingMember] = useState(false);
+  const [manageMemberMsg, setManageMemberMsg] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  function openQuickManageMember(member: TeamMemberRow) {
+    setManageMember(member);
+    setMemberActive(member.isActive);
+    setMemberRoleSlugs(member.roles.map((r) => r.slug));
+    setResetPassValue("");
+    setManageMemberMsg(null);
+  }
+
+  async function submitQuickMemberUpdate(e: FormEvent) {
+    e.preventDefault();
+    if (!manageMember) return;
+    if (memberRoleSlugs.length === 0) {
+      setManageMemberMsg({
+        type: "err",
+        text: isBn ? "কমপক্ষে একটি ভূমিকা নির্বাচন করুন।" : "Select at least one role.",
+      });
+      return;
+    }
+    setSavingMember(true);
+    setManageMemberMsg(null);
+    try {
+      const ops: Promise<Response>[] = [
+        fetch(`/api/admin/users/${manageMember.id}/roles`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roleSlugs: memberRoleSlugs }),
+        }),
+      ];
+      if (memberActive !== manageMember.isActive) {
+        ops.push(
+          fetch(`/api/admin/users/${manageMember.id}/status`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ isActive: memberActive }),
+          })
+        );
+      }
+      if (resetPassValue.trim()) {
+        ops.push(
+          fetch(`/api/admin/users/${manageMember.id}/reset-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ newPassword: resetPassValue }),
+          })
+        );
+      }
+
+      const responses = await Promise.all(ops);
+      for (const r of responses) {
+        if (!r.ok) {
+          const json = (await r.json().catch(() => null)) as { error?: string } | null;
+          setManageMemberMsg({
+            type: "err",
+            text: json?.error ?? "Update failed",
+          });
+          return;
+        }
+      }
+
+      setResetPassValue("");
+      setManageMemberMsg({
+        type: "ok",
+        text: isBn ? "সদস্যের তথ্য আপডেট হয়েছে।" : "Member updated successfully.",
+      });
+      await refreshMembers();
+      router.refresh();
+    } finally {
+      setSavingMember(false);
+    }
+  }
 
   const assignableRoles = useMemo(
     () =>
@@ -287,248 +365,353 @@ export function TeamManagementClient({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setShowTeamForm((v) => !v)}
+              onClick={() => {
+                setCreateTeamMsg(null);
+                setShowTeamForm(true);
+              }}
             >
+              <Plus className="h-4 w-4" />
               {copy.createTeamTitle}
             </Button>
           ) : null}
           <Button
             type="button"
-            onClick={() => setShowCreateForm((v) => !v)}
+            onClick={() => {
+              setCreateUserMsg(null);
+              setShowCreateForm(true);
+            }}
           >
+            <Plus className="h-4 w-4" />
             {copy.addMemberTitle}
           </Button>
         </div>
       </div>
 
-      {showCreateForm ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{copy.addMemberTitle}</CardTitle>
-            <CardDescription>{copy.resetDesc}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreateUser} className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="new-user-name">{copy.fullName}</Label>
-                  <Input
-                    id="new-user-name"
-                    required
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="new-user-email">{copy.email}</Label>
-                  <Input
-                    id="new-user-email"
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="new-user-phone">{copy.phone}</Label>
-                  <Input
-                    id="new-user-phone"
-                    placeholder="+8801XXXXXXXXX"
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="new-user-password">{copy.password}</Label>
-                  <Input
-                    id="new-user-password"
-                    type="password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="new-user-locale">{copy.preferredLocale}</Label>
-                  <select
-                    id="new-user-locale"
-                    value={newLocale}
-                    onChange={(e) =>
-                      setNewLocale(e.target.value === "bn" ? "bn" : "en")
-                    }
-                    className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-3 py-1 text-sm text-slate-900"
+      <Modal
+        open={showCreateForm}
+        onClose={() => setShowCreateForm(false)}
+        title={copy.addMemberTitle}
+        subtitle={copy.resetDesc}
+        size="lg"
+      >
+        <form onSubmit={handleCreateUser} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="new-user-name">{copy.fullName}</Label>
+              <Input
+                id="new-user-name"
+                required
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-user-email">{copy.email}</Label>
+              <Input
+                id="new-user-email"
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-user-phone">{copy.phone}</Label>
+              <Input
+                id="new-user-phone"
+                placeholder="+8801XXXXXXXXX"
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-user-password">{copy.password}</Label>
+              <Input
+                id="new-user-password"
+                type="password"
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="new-user-locale">{copy.preferredLocale}</Label>
+              <select
+                id="new-user-locale"
+                value={newLocale}
+                onChange={(e) =>
+                  setNewLocale(e.target.value === "bn" ? "bn" : "en")
+                }
+                className="flex h-9 w-full rounded-md border border-slate-300 bg-white px-3 py-1 text-sm text-slate-900"
+              >
+                <option value="en">English</option>
+                <option value="bn">বাংলা</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>{copy.rolesLabel}</Label>
+            <div className="flex flex-wrap gap-2">
+              {assignableRoles.map((role) => {
+                const checked = selectedRoleSlugs.includes(role.slug);
+                return (
+                  <label
+                    key={role.id}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium ${
+                      checked
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-300 bg-white text-slate-700"
+                    }`}
                   >
-                    <option value="en">English</option>
-                    <option value="bn">বাংলা</option>
-                  </select>
-                </div>
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={checked}
+                      onChange={() => toggleRoleSelection(role.slug)}
+                    />
+                    {isBn ? role.nameBn : role.nameEn}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {teams.length > 0 ? (
+            <div className="space-y-2">
+              <Label>
+                {isBn ? "অঞ্চল / টিম দায়িত্ব" : "Team / Territory Responsibilities"}
+              </Label>
+              <div className="flex flex-wrap gap-2">
+                {teams.map((t) => {
+                  const checked = selectedTeamIds.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium ${
+                        checked
+                          ? "border-slate-900 bg-slate-100 text-slate-900"
+                          : "border-slate-200 bg-white text-slate-600"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleTeamSelection(t.id)}
+                      />
+                      {t.name}
+                    </label>
+                  );
+                })}
               </div>
+            </div>
+          ) : null}
 
-              <div className="space-y-2">
-                <Label>{copy.rolesLabel}</Label>
-                <div className="flex flex-wrap gap-2">
-                  {assignableRoles.map((role) => {
-                    const checked = selectedRoleSlugs.includes(role.slug);
-                    return (
-                      <label
-                        key={role.id}
-                        className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium ${
-                          checked
-                            ? "border-slate-900 bg-slate-900 text-white"
-                            : "border-slate-300 bg-white text-slate-700"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="sr-only"
-                          checked={checked}
-                          onChange={() => toggleRoleSelection(role.slug)}
-                        />
-                        {isBn ? role.nameBn : role.nameEn}
-                      </label>
-                    );
-                  })}
-                </div>
+          {createUserMsg ? (
+            <p
+              role="alert"
+              className={`rounded-md border px-3 py-2 text-xs ${
+                createUserMsg.type === "ok"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-rose-200 bg-rose-50 text-rose-700"
+              }`}
+            >
+              {createUserMsg.text}
+            </p>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowCreateForm(false)}
+            >
+              {isBn ? "বন্ধ করুন" : "Close"}
+            </Button>
+            <Button type="submit" disabled={creatingUser}>
+              {creatingUser ? "..." : copy.addMemberTitle}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={showTeamForm && canManageTeams}
+        onClose={() => setShowTeamForm(false)}
+        title={copy.createTeamTitle}
+        size="md"
+      >
+        <form onSubmit={handleCreateTeam} className="space-y-4">
+          <div className="grid gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="team-name">
+                {isBn ? "টিমের নাম" : "Team Name"}
+              </Label>
+              <Input
+                id="team-name"
+                required
+                autoFocus
+                value={teamName}
+                onChange={(e) => setTeamName(e.target.value)}
+                placeholder="Dhaka North Sales Team"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="team-desc">
+                {isBn ? "বিবরণ" : "Description"}
+              </Label>
+              <Input
+                id="team-desc"
+                value={teamDesc}
+                onChange={(e) => setTeamDesc(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="team-divisions">
+                {isBn
+                  ? "বিভাগসমূহ (কমা দিয়ে আলাদা করুন)"
+                  : "Divisions (comma-separated)"}
+              </Label>
+              <Input
+                id="team-divisions"
+                value={teamDivisions}
+                onChange={(e) => setTeamDivisions(e.target.value)}
+                placeholder="Dhaka, Gazipur"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="team-districts">
+                {isBn
+                  ? "জেলাসমূহ (কমা দিয়ে আলাদা করুন)"
+                  : "Districts (comma-separated)"}
+              </Label>
+              <Input
+                id="team-districts"
+                value={teamDistricts}
+                onChange={(e) => setTeamDistricts(e.target.value)}
+                placeholder="Dhaka, Narayanganj"
+              />
+            </div>
+          </div>
+
+          {createTeamMsg ? (
+            <p
+              role="alert"
+              className={`rounded-md border px-3 py-2 text-xs ${
+                createTeamMsg.type === "ok"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-rose-200 bg-rose-50 text-rose-700"
+              }`}
+            >
+              {createTeamMsg.text}
+            </p>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setShowTeamForm(false)}>
+              {isBn ? "বাতিল" : "Cancel"}
+            </Button>
+            <Button type="submit" disabled={creatingTeam}>
+              {creatingTeam ? "..." : copy.createTeamTitle}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(manageMember)}
+        onClose={() => setManageMember(null)}
+        title={manageMember ? manageMember.name : ""}
+        subtitle={manageMember ? manageMember.email : undefined}
+        size="md"
+      >
+        {manageMember ? (
+          <form onSubmit={submitQuickMemberUpdate} className="space-y-4">
+            <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+              <span className="font-medium text-slate-800">
+                {isBn ? "অ্যাকাউন্ট অবস্থা" : "Account Status"}
+              </span>
+              <label className="inline-flex cursor-pointer items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={memberActive}
+                  onChange={(e) => setMemberActive(e.target.checked)}
+                />
+                {memberActive ? copy.active : copy.inactive}
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <Label>{copy.rolesLabel}</Label>
+              <div className="flex flex-wrap gap-2">
+                {assignableRoles.map((role) => {
+                  const checked = memberRoleSlugs.includes(role.slug);
+                  return (
+                    <label
+                      key={role.id}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium ${
+                        checked
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-300 bg-white text-slate-700"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={checked}
+                        onChange={() =>
+                          setMemberRoleSlugs((prev) =>
+                            prev.includes(role.slug)
+                              ? prev.filter((s) => s !== role.slug)
+                              : [...prev, role.slug]
+                          )
+                        }
+                      />
+                      {isBn ? role.nameBn : role.nameEn}
+                    </label>
+                  );
+                })}
               </div>
+            </div>
 
-              {teams.length > 0 ? (
-                <div className="space-y-2">
-                  <Label>
-                    {isBn ? "অঞ্চল / টিম দায়িত্ব" : "Team / Territory Responsibilities"}
-                  </Label>
-                  <div className="flex flex-wrap gap-2">
-                    {teams.map((t) => {
-                      const checked = selectedTeamIds.includes(t.id);
-                      return (
-                        <label
-                          key={t.id}
-                          className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium ${
-                            checked
-                              ? "border-slate-900 bg-slate-100 text-slate-900"
-                              : "border-slate-200 bg-white text-slate-600"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleTeamSelection(t.id)}
-                          />
-                          {t.name}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
+            <div className="space-y-1.5">
+              <Label className="inline-flex items-center gap-1.5">
+                <KeyRound className="h-3.5 w-3.5" />
+                {isBn ? "নতুন পাসওয়ার্ড (ঐচ্ছিক)" : "Reset Password (Optional)"}
+              </Label>
+              <Input
+                type="password"
+                placeholder={isBn ? "পরিবর্তন না করলে খালি রাখুন" : "Leave blank to keep current password"}
+                value={resetPassValue}
+                onChange={(e) => setResetPassValue(e.target.value)}
+              />
+            </div>
 
-              {createUserMsg ? (
-                <p
-                  role="alert"
-                  className={`rounded-md border px-3 py-2 text-xs ${
-                    createUserMsg.type === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
-                  }`}
-                >
-                  {createUserMsg.text}
-                </p>
-              ) : null}
+            {manageMemberMsg ? (
+              <p
+                role="alert"
+                className={`rounded-md border px-3 py-2 text-xs ${
+                  manageMemberMsg.type === "ok"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-rose-200 bg-rose-50 text-rose-700"
+                }`}
+              >
+                {manageMemberMsg.text}
+              </p>
+            ) : null}
 
-              <div className="flex gap-2">
-                <Button type="submit" disabled={creatingUser}>
-                  {creatingUser ? "..." : copy.addMemberTitle}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setShowCreateForm(false)}
-                >
-                  {isBn ? "বন্ধ করুন" : "Close"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {showTeamForm && canManageTeams ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{copy.createTeamTitle}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreateTeam} className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="team-name">
-                    {isBn ? "টিমের নাম" : "Team Name"}
-                  </Label>
-                  <Input
-                    id="team-name"
-                    required
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="Dhaka North Sales Team"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="team-desc">
-                    {isBn ? "বিবরণ" : "Description"}
-                  </Label>
-                  <Input
-                    id="team-desc"
-                    value={teamDesc}
-                    onChange={(e) => setTeamDesc(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="team-divisions">
-                    {isBn
-                      ? "বিভাগসমূহ (কমা দিয়ে আলাদা করুন)"
-                      : "Divisions (comma-separated)"}
-                  </Label>
-                  <Input
-                    id="team-divisions"
-                    value={teamDivisions}
-                    onChange={(e) => setTeamDivisions(e.target.value)}
-                    placeholder="Dhaka, Gazipur"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="team-districts">
-                    {isBn
-                      ? "জেলাসমূহ (কমা দিয়ে আলাদা করুন)"
-                      : "Districts (comma-separated)"}
-                  </Label>
-                  <Input
-                    id="team-districts"
-                    value={teamDistricts}
-                    onChange={(e) => setTeamDistricts(e.target.value)}
-                    placeholder="Dhaka, Narayanganj"
-                  />
-                </div>
-              </div>
-
-              {createTeamMsg ? (
-                <p
-                  role="alert"
-                  className={`rounded-md border px-3 py-2 text-xs ${
-                    createTeamMsg.type === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
-                  }`}
-                >
-                  {createTeamMsg.text}
-                </p>
-              ) : null}
-
-              <Button type="submit" disabled={creatingTeam}>
-                {creatingTeam ? "..." : copy.createTeamTitle}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setManageMember(null)}>
+                {isBn ? "বন্ধ করুন" : "Close"}
               </Button>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+              <Button type="submit" disabled={savingMember}>
+                {savingMember ? "..." : isBn ? "সংরক্ষণ করুন" : "Save Changes"}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
 
       <Card>
         <CardContent className="pt-6">
@@ -656,11 +839,22 @@ export function TeamManagementClient({
                           : copy.neverLoggedIn}
                       </td>
                       <td className="py-3 text-right">
-                        <Button asChild size="sm" variant="outline">
-                          <Link href={`/admin/users/${member.id}` as Route}>
-                            {copy.manageUser}
-                          </Link>
-                        </Button>
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openQuickManageMember(member)}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {isBn ? "দ্রুত সম্পাদনা" : "Quick Edit"}
+                          </Button>
+                          <Button asChild size="sm" variant="ghost">
+                            <Link href={`/admin/users/${member.id}` as Route}>
+                              {copy.manageUser}
+                            </Link>
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))

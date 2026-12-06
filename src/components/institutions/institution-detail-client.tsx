@@ -1,7 +1,7 @@
 "use client";
 
 import type { Route } from "next";
-import { Mail, MapPin, MessageCircle, Phone } from "lucide-react";
+import { Mail, MapPin, MessageCircle, Pencil, Phone, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import {
   CONTACT_METHOD_META,
   CONTACT_OUTCOME_META,
@@ -200,6 +201,10 @@ export function InstitutionDetailClient({
   const [contactPrimary, setContactPrimary] = useState(false);
   const [savingContact, setSavingContact] = useState(false);
 
+  const [contactModalMode, setContactModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+
   const primaryLoc = detail.locations[0];
   const [latStr, setLatStr] = useState(
     primaryLoc?.latitude !== null && primaryLoc?.latitude !== undefined
@@ -279,13 +284,39 @@ export function InstitutionDetailClient({
     }
   }
 
-  async function addContact(e: FormEvent) {
+  function openNewContactModal() {
+    setEditingContactId(null);
+    setContactName("");
+    setContactDesig("");
+    setContactPhone("");
+    setContactWa("");
+    setContactEmail("");
+    setContactPrimary(detail.contacts.length === 0);
+    setContactModalMode("create");
+  }
+
+  function openEditContactModal(c: InstitutionDetailProps["detail"]["contacts"][number]) {
+    setEditingContactId(c.id);
+    setContactName(c.fullName);
+    setContactDesig(c.designation ?? "");
+    setContactPhone(c.rawPhone ?? c.normalizedPhone ?? "");
+    setContactWa(c.rawWhatsapp ?? c.normalizedWhatsapp ?? "");
+    setContactEmail(c.email ?? "");
+    setContactPrimary(c.isPrimary);
+    setContactModalMode("edit");
+  }
+
+  async function saveContactModal(e: FormEvent) {
     e.preventDefault();
     setSavingContact(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/institutions/${inst.id}/contacts`, {
-        method: "POST",
+      const isEdit = contactModalMode === "edit" && editingContactId;
+      const url = isEdit
+        ? `/api/institutions/${inst.id}/contacts/${editingContactId}`
+        : `/api/institutions/${inst.id}/contacts`;
+      const res = await fetch(url, {
+        method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fullName: contactName,
@@ -300,16 +331,21 @@ export function InstitutionDetailClient({
         error?: string;
       } | null;
       if (!res.ok) {
-        setFeedback({ type: "err", text: json?.error ?? "Failed to add contact" });
+        setFeedback({ type: "err", text: json?.error ?? "Failed to save contact" });
         return;
       }
-      setContactName("");
-      setContactDesig("");
-      setContactPhone("");
-      setContactWa("");
-      setContactEmail("");
-      setContactPrimary(false);
-      setFeedback({ type: "ok", text: "Contact added." });
+      setContactModalMode(null);
+      setEditingContactId(null);
+      setFeedback({
+        type: "ok",
+        text: isEdit
+          ? isBn
+            ? "যোগাযোগ আপডেট হয়েছে।"
+            : "Contact updated."
+          : isBn
+            ? "নতুন যোগাযোগ যোগ হয়েছে।"
+            : "Contact added.",
+      });
       router.refresh();
     } finally {
       setSavingContact(false);
@@ -347,7 +383,8 @@ export function InstitutionDetailClient({
         setFeedback({ type: "err", text: json?.error ?? "Location save failed" });
         return;
       }
-      setFeedback({ type: "ok", text: "Location saved." });
+      setLocationModalOpen(false);
+      setFeedback({ type: "ok", text: isBn ? "অবস্থান সংরক্ষিত হয়েছে।" : "Location saved." });
       router.refresh();
     } finally {
       setSavingLocation(false);
@@ -619,15 +656,23 @@ export function InstitutionDetailClient({
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader>
-            <CardTitle>
-              {isBn ? "যোগাযোগের ব্যক্তিবর্গ" : "Institution Contacts"} ({detail.contacts.length})
-            </CardTitle>
-            <CardDescription>
-              {isBn
-                ? "ফোন, হোয়াটসঅ্যাপ ও ইমেইল বাটনে ক্লিক করে সরাসরি যোগাযোগ করুন।"
-                : "Click Phone, WhatsApp, or Email links directly. Missing fields stay blank cleanly."}
-            </CardDescription>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>
+                {isBn ? "যোগাযোগের ব্যক্তিবর্গ" : "Institution Contacts"} ({detail.contacts.length})
+              </CardTitle>
+              <CardDescription>
+                {isBn
+                  ? "ফোন, হোয়াটসঅ্যাপ ও ইমেইল বাটনে ক্লিক করে সরাসরি যোগাযোগ করুন।"
+                  : "Click Phone, WhatsApp, or Email links directly."}
+              </CardDescription>
+            </div>
+            {canManageContacts ? (
+              <Button type="button" size="sm" onClick={openNewContactModal}>
+                <Plus className="h-3.5 w-3.5" />
+                {isBn ? "যোগাযোগ যোগ" : "Add Contact"}
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent className="space-y-4">
             {detail.contacts.length === 0 ? (
@@ -685,127 +730,211 @@ export function InstitutionDetailClient({
                         </div>
                       </div>
                       {canManageContacts ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void removeContact(c.id)}
-                        >
-                          {isBn ? "মুছুন" : "Remove"}
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openEditContactModal(c)}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            {isBn ? "সম্পাদনা" : "Edit"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Remove contact"
+                            onClick={() => void removeContact(c.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                          </Button>
+                        </div>
                       ) : null}
                     </div>
                   );
                 })}
               </div>
             )}
-
-            {canManageContacts ? (
-              <form
-                onSubmit={addContact}
-                className="space-y-3 border-t border-slate-100 pt-4"
-              >
-                <p className="text-xs font-semibold text-slate-800">
-                  {isBn ? "নতুন যোগাযোগ যোগ করুন" : "Add New Contact"}
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Input
-                    required
-                    placeholder="Full Name *"
-                    value={contactName}
-                    onChange={(e) => setContactName(e.target.value)}
-                  />
-                  <Input
-                    placeholder="Designation (e.g. Principal / Super)"
-                    value={contactDesig}
-                    onChange={(e) => setContactDesig(e.target.value)}
-                  />
-                  <Input
-                    placeholder="Phone (e.g. 017XXXXXXXX)"
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
-                  />
-                  <Input
-                    placeholder="WhatsApp (if different)"
-                    value={contactWa}
-                    onChange={(e) => setContactWa(e.target.value)}
-                  />
-                  <Input
-                    type="email"
-                    placeholder="Email (optional)"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                  />
-                  <label className="flex items-center gap-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={contactPrimary}
-                      onChange={(e) => setContactPrimary(e.target.checked)}
-                    />
-                    {isBn ? "প্রধান যোগাযোগ" : "Primary Contact"}
-                  </label>
-                </div>
-                <Button type="submit" size="sm" disabled={savingContact}>
-                  {savingContact ? "..." : isBn ? "যোগাযোগ যোগ করুন" : "Save Contact"}
-                </Button>
-              </form>
-            ) : null}
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle>{isBn ? "যাচাইকৃত অবস্থান ও ম্যাপ পিন" : "Verified Map Coordinates"}</CardTitle>
+            {canManageLocations ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => setLocationModalOpen(true)}>
+                <Pencil className="h-3.5 w-3.5" />
+                {isBn ? "অবস্থান সম্পাদনা" : "Edit Map"}
+              </Button>
+            ) : null}
           </CardHeader>
-          <CardContent>
-            <form onSubmit={saveLocation} className="space-y-3">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label>Latitude</Label>
-                  <Input
-                    disabled={!canManageLocations}
-                    placeholder="23.8103"
-                    value={latStr}
-                    onChange={(e) => setLatStr(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label>Longitude</Label>
-                  <Input
-                    disabled={!canManageLocations}
-                    placeholder="90.4125"
-                    value={lngStr}
-                    onChange={(e) => setLngStr(e.target.value)}
-                  />
-                </div>
+          <CardContent className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <div>
+                <p className="text-slate-500">Latitude</p>
+                <p className="font-mono font-semibold text-slate-900">
+                  {latStr || "—"}
+                </p>
               </div>
-              <div className="space-y-1">
-                <Label>Verified Google Maps Link</Label>
-                <Input
-                  type="url"
-                  disabled={!canManageLocations}
-                  placeholder="https://maps.google.com/..."
-                  value={mapUrlInput}
-                  onChange={(e) => setMapUrlInput(e.target.value)}
-                />
+              <div>
+                <p className="text-slate-500">Longitude</p>
+                <p className="font-mono font-semibold text-slate-900">
+                  {lngStr || "—"}
+                </p>
               </div>
-              <div className="space-y-1">
-                <Label>Address Line</Label>
-                <Input
-                  disabled={!canManageLocations}
-                  value={addressLine}
-                  onChange={(e) => setAddressLine(e.target.value)}
-                />
-              </div>
-              {canManageLocations ? (
-                <Button type="submit" size="sm" variant="outline" disabled={savingLocation}>
-                  {savingLocation ? "..." : isBn ? "অবস্থান সংরক্ষণ" : "Save Location"}
-                </Button>
-              ) : null}
-            </form>
+            </div>
+            {addressLine ? (
+              <p className="text-slate-700">
+                <span className="font-medium">{isBn ? "ঠিকানা:" : "Address:"}</span> {addressLine}
+              </p>
+            ) : null}
+            <Button asChild size="sm" variant="outline" className="w-full sm:w-auto">
+              <a href={inst.mapUrl} target="_blank" rel="noopener noreferrer">
+                <MapPin className="h-3.5 w-3.5" />
+                {isBn ? "গুগল ম্যাপে দেখুন" : "Open Google Maps"}
+              </a>
+            </Button>
           </CardContent>
         </Card>
       </div>
+
+      <Modal
+        open={contactModalMode !== null}
+        onClose={() => setContactModalMode(null)}
+        title={
+          contactModalMode === "edit"
+            ? isBn
+              ? "যোগাযোগের তথ্য সম্পাদনা"
+              : "Edit Contact Person"
+            : isBn
+              ? "নতুন যোগাযোগ যোগ করুন"
+              : "Add Contact Person"
+        }
+        subtitle={inst.name}
+      >
+        <form onSubmit={saveContactModal} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{isBn ? "পূর্ণ নাম *" : "Full Name *"}</Label>
+              <Input
+                required
+                autoFocus
+                value={contactName}
+                onChange={(e) => setContactName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>{isBn ? "পদবি" : "Designation"}</Label>
+              <Input
+                placeholder="Principal / Super"
+                value={contactDesig}
+                onChange={(e) => setContactDesig(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>{isBn ? "ফোন নম্বর" : "Phone"}</Label>
+              <Input
+                placeholder="017XXXXXXXX"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>WhatsApp</Label>
+              <Input
+                placeholder="017XXXXXXXX"
+                value={contactWa}
+                onChange={(e) => setContactWa(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <Label>{isBn ? "ইমেইল" : "Email"}</Label>
+              <Input
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+              />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={contactPrimary}
+              onChange={(e) => setContactPrimary(e.target.checked)}
+            />
+            {isBn ? "প্রধান যোগাযোগ" : "Primary Contact"}
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setContactModalMode(null)}
+            >
+              {isBn ? "বাতিল" : "Cancel"}
+            </Button>
+            <Button type="submit" disabled={savingContact}>
+              {savingContact ? "..." : isBn ? "সংরক্ষণ করুন" : "Save Contact"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={locationModalOpen}
+        onClose={() => setLocationModalOpen(false)}
+        title={isBn ? "যাচাইকৃত অবস্থান ও ম্যাপ পিন" : "Verified Map Coordinates"}
+        subtitle={inst.name}
+      >
+        <form onSubmit={saveLocation} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>Latitude</Label>
+              <Input
+                placeholder="23.8103"
+                value={latStr}
+                onChange={(e) => setLatStr(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Longitude</Label>
+              <Input
+                placeholder="90.4125"
+                value={lngStr}
+                onChange={(e) => setLngStr(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "যাচাইকৃত গুগল ম্যাপ লিংক" : "Verified Google Maps Link"}</Label>
+            <Input
+              type="url"
+              placeholder="https://maps.google.com/..."
+              value={mapUrlInput}
+              onChange={(e) => setMapUrlInput(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{isBn ? "পূর্ণ ঠিকানা" : "Address Line"}</Label>
+            <Input
+              value={addressLine}
+              onChange={(e) => setAddressLine(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setLocationModalOpen(false)}
+            >
+              {isBn ? "বাতিল" : "Cancel"}
+            </Button>
+            <Button type="submit" disabled={savingLocation}>
+              {savingLocation ? "..." : isBn ? "অবস্থান সংরক্ষণ" : "Save Location"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Card>
         <CardHeader>
